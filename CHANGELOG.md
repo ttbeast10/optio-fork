@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Jenkins as CI.** A repo that names its Jenkins job (repo settings, or `jenkinsJob` in a `Repo` manifest) gets that job's builds of a PR's head as CI checks, read from Jenkins' API (`JENKINS_URL`, `JENKINS_USER`, `JENKINS_API_TOKEN`; Helm `jenkins.*`), so review on CI pass, auto-resume and auto-merge wait for Jenkins, and a resume on a failed build carries the end of its console log. Until Jenkins has a build of the commit, the PR has a pending `Jenkins` check. See `docs/jenkins.md`.
+
 ## [0.29.1] - 2026-12-16
 
 ### Added

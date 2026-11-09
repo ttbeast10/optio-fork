@@ -83,6 +83,7 @@ function makeRepoConfig(overrides: Partial<RepoRecord> = {}): RepoRecord {
     reviewPromptTemplate: null,
     testCommand: null,
     podScope: null,
+    jenkinsJob: null,
     reviewAgentType: null,
     reviewModel: "sonnet",
     externalReviewMode: "off",
