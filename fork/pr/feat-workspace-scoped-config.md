@@ -12,11 +12,11 @@ This branch also carries **per-workspace GitLab**, which follows the same rule. 
 
 - **One rule** (`services/deployment-defaults.ts`, `workspaceOrDeploymentDefault`): lists and pod lookups for secrets, connections, MCP servers, skills, installed skills and agent settings read the workspace's rows, plus the deployment's when the workspace is the founding one or the row is a deployment default (`deployment_default` column).
 - **Secrets** get a `workspace` scope: a workspace's own organization secret, read before the deployment's (`retrieveSecretWithFallback`), counted in the setup secrets, and where organization agent credentials are stored.
-- **Ticket providers** get a `workspace_id`: their routes are workspace-admin scoped, the sweep matches a provider only against its own workspace's repos, and the Issues page and work-link statuses ask the workspace's own providers.
+- **Ticket providers** are left to #870 (merged), which gives each provider its own workspace or marks it deployment-wide. This PR no longer changes ticket providers.
 - **Deployment rows** (`routes/deployment-rows.ts`): only deployment authority changes one (403 otherwise). `PATCH` takes `deploymentDefault`; `PUT /api/secrets/:name/deployment-default` shares a secret. A connection is assigned only to its own workspace's repos, and the assignment resolver finds the workspace's repo by URL.
-- **Migration** `1795300000_workspace_scoped_config`: adds the columns and shares every existing deployment row.
+- **Migration** `1796000200_workspace_scoped_config`: adds the columns and shares every existing deployment row.
 - **GitLab per workspace** (`services/workspace-gitlab-service.ts`, `routes/workspace-gitlab.ts`, `docs/workspace-gitlab.md`):
-  - New table `workspace_gitlab_servers`, with migration `1795300100_workspace_gitlab_servers`. Each token is a `workspace`-scope secret, `GITLAB_TOKEN_<HOST>`.
+  - New table `workspace_gitlab_servers`, with migration `1796000300_workspace_gitlab_servers`. Each token is a `workspace`-scope secret, `GITLAB_TOKEN_<HOST>`.
   - `GET /api/workspace/gitlab` is open to members; `POST`, `PATCH` and `DELETE /api/workspace/gitlab/servers[/:id]` are admin-only. A token is checked against `/api/v4/user` before it is stored, and a host must be `gitlab.com` or listed in `GITLAB_HOSTS`.
   - Token order: the person's own, then the workspace's own, then the deployment's, under the deployment-default rule. Tokens set only in the API's environment serve the founding workspace alone.
   - Every server-side `getGitPlatformForRepo` call now passes the workspace it acts for: the PR watcher, reconciler, PR reviews, PR and repo detection, issue closing, issues routes and controller PR status. Pods and the signed credential helper resolve tokens the same way.
@@ -35,7 +35,7 @@ This branch also carries **per-workspace GitLab**, which follows the same rule. 
 
 - New `apps/api/src/services/workspace-scoped-config.int.test.ts` (real Postgres): a second workspace does not read the first one's organization secrets, connections, MCP servers or skills until they are shared; the founding workspace keeps reading the deployment's; a workspace's own secret wins over the deployment's.
 - New `apps/api/src/db/workspace-scoped-config-migration.int.test.ts`: the migration shares the rows that existed before it.
-- `routes/ticket-providers.int.test.ts` covers the per-workspace providers; the secret, connection, MCP server, skill and agent-credential suites cover the new scope.
+- The secret, connection, MCP server, skill and agent-credential suites cover the new scope.
 
 - New for GitLab and events:
   - `workspace-gitlab-service.int.test.ts`: sealed, AAD-bound tokens; unlisted hosts and bad tokens refused; each workspace gets its own token; deployment sharing; a workspace's own `GITLAB_HOST` is never trusted.
@@ -52,6 +52,6 @@ This branch also carries **per-workspace GitLab**, which follows the same rule. 
 
 ## Related
 
-Adds two migrations (`1795300000_workspace_scoped_config`, `1795300100_workspace_gitlab_servers`) at the next journal indexes. If another pull request with a migration is merged first, I will rebase and renumber this one.
+Adds two migrations (`1796000200_workspace_scoped_config`, `1796000300_workspace_gitlab_servers`) at the next journal indexes. If another pull request with a migration is merged first, I will rebase and renumber this one.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

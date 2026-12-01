@@ -99,9 +99,18 @@ const order = [
   "### Fixed",
   "### Security",
 ];
-const heads = [...os.keys()]
-  .filter((h) => os.get(h).length)
-  .sort((x, y) => (order.indexOf(x) + 1 || 99) - (order.indexOf(y) + 1 || 99));
+// Keep the headings in the order upstream's file has them; a heading only the
+// incoming change has goes before the first upstream heading that comes after
+// it in Keep a Changelog's order, else last.
+const rank = (h) => order.indexOf(h) + 1 || 99;
+const upstreamHeads = [...sections(o.body).keys()];
+const heads = [];
+for (const h of upstreamHeads) if (os.get(h)?.length) heads.push(h);
+for (const h of os.keys()) {
+  if (upstreamHeads.includes(h) || !os.get(h).length) continue;
+  const at = heads.findIndex((u) => rank(u) > rank(h));
+  heads.splice(at === -1 ? heads.length : at, 0, h);
+}
 let body = "\n";
 for (const h of heads) body += (h ? `${h}\n\n` : "") + os.get(h).join("\n") + "\n\n";
 writeFileSync(file, o.head + body + o.tail.replace(/^\n+/, ""));
