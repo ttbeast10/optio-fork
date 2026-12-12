@@ -10,6 +10,5 @@
 
 feat/jenkins-ci
 feat/pod-per-run
-feat/deployment-admins-all-workspaces
 feat/workspace-scoped-config
 fix/stale-session-cookie
