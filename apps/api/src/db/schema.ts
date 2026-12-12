@@ -15,6 +15,7 @@ import {
   index,
   uniqueIndex,
   primaryKey,
+  foreignKey,
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -570,6 +571,8 @@ export const agentPods = pgTable(
 
 export const podHealthEvents = pgTable("pod_health_events", {
   id: uuid("id").primaryKey().defaultRandom(),
+  /** The pod's workspace when the event was recorded; null = deployment admins only. */
+  workspaceId: uuid("workspace_id"),
   repoPodId: uuid("repo_pod_id").notNull(),
   repoUrl: text("repo_url").notNull(),
   eventType: text("event_type").notNull(), // "crashed" | "oom_killed" | "restarted" | "healthy" | "orphan_cleaned"
@@ -2419,6 +2422,35 @@ export const localTerminalTranscripts = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.terminalId, table.seq] })],
+);
+
+export const localSubagents = pgTable(
+  "local_subagents",
+  {
+    terminalId: uuid("terminal_id")
+      .notNull()
+      .references(() => localTerminals.id, { onDelete: "cascade" }),
+    agentId: text("agent_id").notNull(),
+    summary: jsonb("summary").$type<import("@optio/shared").SessionSubagent>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.terminalId, t.agentId] })],
+);
+
+export const localSubagentEntries = pgTable(
+  "local_subagent_entries",
+  {
+    terminalId: uuid("terminal_id").notNull(),
+    agentId: text("agent_id").notNull(),
+    seq: integer("seq").notNull(),
+    entry: jsonb("entry").$type<import("@optio/shared").LocalTranscriptEntry>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.terminalId, t.agentId, t.seq] }),
+    foreignKey({
+      columns: [t.terminalId, t.agentId],
+      foreignColumns: [localSubagents.terminalId, localSubagents.agentId],
+    }).onDelete("cascade"),
+  ],
 );
 
 // Durable trigger ingress and per-target dispatch receipts.

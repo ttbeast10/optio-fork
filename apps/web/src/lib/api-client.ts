@@ -11,6 +11,7 @@ import type {
 
 import type {
   DeploymentFeatures,
+  UsageMetrics,
   UsageQuery,
   UsageResponse,
   SaveUsageBudget,
@@ -29,6 +30,7 @@ import type {
   VerifyAgentCredentialResult,
   CreateModelProviderInput,
   LocalTranscriptEntry,
+  SessionSubagent,
   ModelProvider,
   PickableSecret,
   RemoteWorkspaceProviderId,
@@ -47,6 +49,24 @@ import type {
 import type { ConfigApplyResult, ConfigStatus, ExportedManifest } from "@optio/shared";
 import type { PrAgentAction, PrInboxResponse } from "@optio/shared";
 import { signInPath } from "./sign-in-path";
+
+export type DeploymentUsageReportGroup =
+  "workspace" | "person" | "repo" | "model" | "agent" | "month";
+export interface DeploymentUsageReportQuery {
+  from: string;
+  to: string;
+  groupBy: DeploymentUsageReportGroup;
+}
+export interface DeploymentUsageReport {
+  from: string;
+  to: string;
+  groupBy: DeploymentUsageReportGroup;
+  totals: UsageMetrics;
+  rows: Array<UsageMetrics & { key: string | null; name: string }>;
+  truncated: boolean;
+}
+const reportParams = (q: DeploymentUsageReportQuery) =>
+  new URLSearchParams({ from: q.from, to: q.to, groupBy: q.groupBy }).toString();
 
 /** Read the current workspace ID from localStorage (set by workspace switcher). */
 function getWorkspaceId(): string | null {
@@ -136,18 +156,29 @@ export interface SignInProviderView {
   updatedAt: string | null;
 }
 
+/**
+ * Where a deployment setting's value comes from: saved in the app, the
+ * environment's default, or pinned by the deployment's config (`configEnv`
+ * names the variable; the app can't change it).
+ */
+type DeploymentSettingSource = "app" | "environment" | "config";
+
 /** An on / off deployment behaviour (Settings → Access). */
 interface DeploymentSwitch {
   value: boolean;
-  source: "app" | "environment";
+  source: DeploymentSettingSource;
   environment: boolean;
+  /** With source `config`: the env var in the deployment config that sets it. */
+  configEnv?: string;
 }
 
 /** A whole-number deployment limit (Settings → Access); null: no limit. */
 export interface DeploymentLimit {
   value: number | null;
-  source: "app" | "environment";
+  source: DeploymentSettingSource;
   environment: number | null;
+  /** With source `config`: the env var in the deployment config that sets it. */
+  configEnv?: string;
   min: number;
   max: number;
 }
@@ -177,8 +208,20 @@ export interface DeploymentSettings {
   sessionMaxHours?: DeploymentLimit;
   sessionIdleMinutes?: DeploymentLimit;
   cliKeyMaxDays?: DeploymentLimit;
+  /** Deployment admins are admins of every workspace, member or not (off by default). */
+  deploymentAdminsAllWorkspaces?: DeploymentSwitch;
   canEdit: boolean;
   mayCreateWorkspace: boolean;
+}
+
+/** A deployment admin who is an admin of a workspace through the grant (members list). */
+export interface WorkspaceDeploymentAdminRow {
+  userId: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  /** Their own membership role there; null when they aren't a member. */
+  membershipRole: "admin" | "member" | "viewer" | null;
 }
 
 export interface DeploymentAdmin {
@@ -230,6 +273,7 @@ export const api = {
     sessionMaxHours?: number | null;
     sessionIdleMinutes?: number | null;
     cliKeyMaxDays?: number | null;
+    deploymentAdminsAllWorkspaces?: boolean | null;
   }) =>
     request<DeploymentSettings>("/api/deployment-settings", {
       method: "PUT",
@@ -871,6 +915,21 @@ export const api = {
       if (value !== undefined && value !== "") params.set(key, String(value));
     return request<UsageResponse>(`/api/analytics/usage?${params}`);
   },
+  /** Deployment admins: usage across every workspace (GET /api/admin/usage/report). */
+  getDeploymentUsageReport: (query: DeploymentUsageReportQuery) =>
+    request<DeploymentUsageReport>(`/api/admin/usage/report?${reportParams(query)}`),
+  /** The same report as a CSV file; each download is recorded in the action log. */
+  downloadDeploymentUsageReport: async (query: DeploymentUsageReportQuery): Promise<Blob> => {
+    const wsId = getWorkspaceId();
+    const res = await fetch(`/api/admin/usage/report.csv?${reportParams(query)}`, {
+      headers: wsId ? { "x-workspace-id": wsId } : {},
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error ?? `API error: ${res.status}`);
+    }
+    return res.blob();
+  },
   saveUsageBudget: (body: SaveUsageBudget) =>
     request<{ budgets: UsageBudget[] }>("/api/usage/budgets", {
       method: "POST",
@@ -1356,6 +1415,8 @@ export const api = {
         name: string;
         slug: string;
         role: string;
+        /** Admin because the caller is a deployment admin, not by membership. */
+        viaDeploymentAdmin?: boolean;
       }>;
       /** The workspace this request was served in (absent from older APIs). */
       currentWorkspaceId?: string | null;
@@ -1408,6 +1469,8 @@ export const api = {
         avatarUrl: string | null;
         createdAt: string;
       }>;
+      /** Deployment admins who are admins here through the grant (empty while that is off). */
+      deploymentAdmins?: WorkspaceDeploymentAdminRow[];
     }>(`/api/workspaces/${id}/members`),
 
   addWorkspaceMember: (workspaceId: string, userId: string, role?: string) =>
@@ -2300,6 +2363,8 @@ export const api = {
       cached: boolean;
       refreshedAt: number | null;
       error?: string;
+      /** The probe's own error (can name the gateway): deployment admins only. */
+      errorDetail?: string;
       /** Where a machine-reported list came from ("Codex on MacBook-Pro"). */
       liveFrom?: string;
       catalog: unknown;
@@ -2413,6 +2478,17 @@ export const api = {
   },
 
   getLocalTerminal: (id: string) => request<{ terminal: any }>(`/api/local/terminals/${id}`),
+
+  getPodSubagents: (id: string) =>
+    request<{ agents: SessionSubagent[] }>(`/api/sessions/${id}/subagents`),
+  getLocalSubagents: (id: string) =>
+    request<{ agents: SessionSubagent[]; backfilling: boolean }>(
+      `/api/local/terminals/${id}/subagents`,
+    ),
+  getLocalSubagentHistory: (id: string, agentId: string, after: number) =>
+    request<{ entries: LocalTranscriptEntry[] }>(
+      `/api/local/terminals/${id}/subagents/${encodeURIComponent(agentId)}?after=${after}&limit=250`,
+    ),
 
   /** The session's conversation (prompts, replies, tool calls); `after` = only entries past that seq. */
   getLocalTerminalTranscript: (id: string, params?: { after?: number; limit?: number }) => {

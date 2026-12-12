@@ -54,7 +54,7 @@ What guards the code that builds and tests Optio (`.github/`):
 - **Dependabot** (`.github/dependabot.yml`) bumps the actions, the pnpm workspace, the agent images' CLIs, the base images and the Android app weekly, grouped, with a one-week cooldown on new releases.
 - **CodeQL** (`codeql.yml`) analyzes the TypeScript / JavaScript and the workflows themselves on every change to `main`, on pull requests and weekly; results are in the repository's Security tab.
 - **Workflow linting.** CI's `checks` job runs `zizmor` (template injection, credential persistence, excessive permissions, unpinned actions; medium severity and up fails) and `actionlint` (syntax, expressions, `run:` scripts through shellcheck) against `.github/`.
-- **Dependency audit.** The same job runs `pnpm security:audit` (`scripts/audit-dependencies.mjs`, which fails on any known vulnerability not covered by a reviewed override) and `npm audit` for the two image lockfiles.
+- **Dependency audit.** The same job runs `pnpm security:audit` (`scripts/audit-dependencies.mjs`, which fails on any known vulnerability not covered by a reviewed override) and `npm audit` for the two image lockfiles. The OpenClaw image's audit (`scripts/audit-openclaw-image.mjs`) accepts one listed set of 22 node-tar advisories for the `tar` 7.5.24 pinned under OpenClaw (no 7.x release fixes those 22, and `tar` 8 breaks `openclaw backup`); any other advisory fails it, and the exception goes when an OpenClaw release works on `tar` 8.0.2 or later.
 - **Images.** The Dockerfiles take their base images by digest (`image:tag@sha256:…`), and the agent images' CLIs come from committed lockfiles.
 
 ## Production Deployment Recommendations
@@ -64,7 +64,7 @@ If you plan to deploy Optio beyond a local development environment, consider the
 ### Authentication and Authorization
 
 - Configure a sign-in provider and restrict it (allowed domains, your IdP); never set `OPTIO_AUTH_DISABLED` outside local development
-- Use the built-in workspace roles (admin / member / viewer) and keep deployment admins to a short list (`OPTIO_DEPLOYMENT_ADMINS`)
+- Use the built-in workspace roles (admin / member / viewer) and keep deployment admins to a short list (`OPTIO_DEPLOYMENT_ADMINS`) — shorter still if they are admins of every workspace (Settings → Access → Admins of every workspace, `OPTIO_DEPLOYMENT_ADMINS_ALL_WORKSPACES`)
 
 ### Network Security
 
