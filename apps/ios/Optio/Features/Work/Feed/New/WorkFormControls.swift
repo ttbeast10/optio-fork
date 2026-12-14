@@ -10,7 +10,7 @@ import UIKit
 
 /// Scroll anchors for the sentence's "missing" pieces and the dev script.
 enum WorkFormAnchor: Hashable {
-    case when, `where`, who, prompt, then, name
+    case when, `where`, who, access, prompt, then, name
 
     static func forField(_ f: WorkForm.SentenceField) -> WorkFormAnchor {
         switch f {
@@ -132,7 +132,7 @@ struct MenuRow<Items: View>: View {
                 Text(value)
                     .font(mono && !placeholder ? .monoSubheadline : .body)
                     .foregroundStyle(placeholder ? AnyShapeStyle(AppTheme.mutedText) : AnyShapeStyle(AppTheme.secondaryText))
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .truncationMode(mono ? .head : .tail)
                     .multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.up.chevron.down")
@@ -182,7 +182,7 @@ struct ValueField: View {
             Text(label)
             Spacer(minLength: Spacing.m)
             if let prefix {
-                Text(prefix).font(.monoSubheadline).foregroundStyle(AppTheme.mutedText).lineLimit(1)
+                Text(prefix).font(.monoSubheadline).foregroundStyle(AppTheme.mutedText).lineLimit(1).fixedSize()
             }
             TextField(placeholder, text: $text)
                 .font(mono ? .body.monospaced() : .body)
@@ -326,6 +326,7 @@ struct PromptEditor: View {
     @Binding var text: String
     let placeholder: String
     let controller: PromptEditorController
+    var minHeight: CGFloat = 128
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -337,7 +338,7 @@ struct PromptEditor: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            PromptTextView(text: $text, controller: controller)
+            PromptTextView(text: $text, controller: controller, minHeight: minHeight)
         }
         .accessibilityLabel("Prompt")
     }

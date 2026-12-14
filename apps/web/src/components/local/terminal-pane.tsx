@@ -1,5 +1,7 @@
 "use client";
 
+import { LocalSubagents } from "../subagent-inspector";
+
 import { isWaitingOnYou } from "./session-order";
 import { forgetSessionPane } from "@/hooks/use-session-layout";
 import { OpenTerminalButton } from "@/components/open-terminal-button";
@@ -701,6 +703,12 @@ export function TerminalPane({
           className="col-span-2 row-start-3 flex flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1"
           aria-label="Session controls"
         >
+          <LocalSubagents
+            key={terminal.id}
+            terminalId={terminal.id}
+            live={!isDead}
+            primary={variant === "primary"}
+          />
           {viewToggle ?? (
             <span className="inline-flex h-8 items-center gap-1.5 text-xs font-medium text-text-muted">
               <Terminal className="h-3.5 w-3.5" />
@@ -718,7 +726,7 @@ export function TerminalPane({
       </div>
       {(links.length > 0 || (isDead && terminal.errorMessage)) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border/50 px-3 py-1.5 @xl:px-4">
-          <WorkLinkBadges links={links} size="xs" max={4} />
+          <WorkLinkBadges sessionId={terminal.id} links={links} size="xs" max={4} />
           {isDead && terminal.errorMessage && (
             <p className="text-xs text-warning break-words">{terminal.errorMessage}</p>
           )}
@@ -748,6 +756,12 @@ export function TerminalPane({
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
             )}
+            <LocalSubagents
+              key={terminal.id}
+              terminalId={terminal.id}
+              live={!isDead}
+              primary={variant === "primary"}
+            />
             {viewToggle ?? <span className="text-xs text-text-muted">Terminal</span>}
             <div className="flex items-center gap-1.5 text-xs text-text-muted">
               <StatusDot terminal={terminal} />
@@ -790,7 +804,7 @@ export function TerminalPane({
           </div>
           {links.length > 0 && (
             <div className="mt-2">
-              <WorkLinkBadges links={links} size="xs" max={4} />
+              <WorkLinkBadges sessionId={terminal.id} links={links} size="xs" max={4} />
             </div>
           )}
           {isDead && terminal.errorMessage && (
@@ -829,7 +843,12 @@ export function TerminalPane({
         ) : view === "transcript" ? (
           <div className="flex-1 min-h-0 flex flex-col">
             <div className="flex-1 min-h-0">
-              <TranscriptView entries={transcript.entries} live={!isDead} compact={compact} />
+              <TranscriptView
+                runtime={terminal.spec?.kind === "agent" ? terminal.spec.agent : undefined}
+                entries={transcript.entries}
+                live={!isDead}
+                compact={compact}
+              />
             </div>
             {terminal.state === "running" && (
               <LocalChatComposer

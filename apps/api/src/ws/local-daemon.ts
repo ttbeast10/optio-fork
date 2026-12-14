@@ -5,6 +5,7 @@
  * that belongs to the authenticated user; the instance it lands on becomes
  * the host's owner (local-relay.ts `claimHost`). See docs/optio-local.md.
  */
+import { storeSubagent } from "../services/local-subagent-service.js";
 import { deliverLimitsResult } from "../services/local-limits-service.js";
 import type { FastifyInstance } from "fastify";
 import type { LocalDaemonMessage } from "@optio/shared";
@@ -27,6 +28,7 @@ import {
   maybeRefreshOnHello,
 } from "../services/local-auth-refresh-service.js";
 import { deliverDirsResult } from "../services/local-dirs-service.js";
+import { deliverSessionLookupResult } from "../services/local-claim-service.js";
 import { saneGrid } from "../services/local-grid.js";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -49,6 +51,9 @@ async function deliverReply(hostId: string, msg: relay.DaemonReply): Promise<voi
       return;
     case "transcript-backfill":
       await terminalService.handleTranscriptBackfill(hostId, msg);
+      return;
+    case "session-lookup-result":
+      deliverSessionLookupResult(hostId, msg);
       return;
   }
 }
@@ -122,10 +127,12 @@ export async function localDaemonWs(app: FastifyInstance) {
         relay.registerDaemon(host.id, host.userId, socket, {
           claudeCredentials: msg.claudeCredentials === true,
           transcriptBackfill: msg.transcriptBackfill === true,
+          subagentBackfill: msg.subagentBackfill === true,
           manageDirs: msg.manageDirs === true,
           modelProviders: msg.modelProviders === true,
           refreshLimits: msg.refreshLimits === true,
           answersQueries: msg.answersQueries === true,
+          claimSessions: msg.claimSessions === true,
         });
         // The host's lease and bus channel: from here every API instance
         // routes this host's frames to this socket.
@@ -226,6 +233,9 @@ export async function localDaemonWs(app: FastifyInstance) {
         case "usage":
           await terminalService.handleUsage(hostId, msg.terminalId, msg.usage);
           return;
+        case "subagent":
+          await storeSubagent(hostId, msg.terminalId, msg.batch);
+          return;
         case "transcript":
           await terminalService.handleTranscript(hostId, msg.terminalId, msg.entries);
           return;
@@ -242,6 +252,7 @@ export async function localDaemonWs(app: FastifyInstance) {
         case "dirs-result":
         case "limits-refresh-result":
         case "transcript-backfill":
+        case "session-lookup-result":
           // Asked from another instance: the answer goes back there.
           if (relay.forwardDaemonReply(hostId, msg)) return;
           await deliverReply(hostId, msg);

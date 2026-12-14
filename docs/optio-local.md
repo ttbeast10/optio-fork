@@ -87,6 +87,80 @@ server never ships secrets to your machine.
   Asking again while a resume of the same session hasn't ended (waiting, starting, or
   open) returns that one (`reused: true`) instead of a second copy of the conversation.
 
+## Claim a session started outside Optio
+
+You started `claude` or `codex` in your own terminal and now want that conversation in
+Optio, to watch and chat with from the web and the apps. **Claim** it: paste its resume
+key (the id in `claude --resume <id>` / `codex resume <id>`, the command itself, or the
+transcript's path) into **Claim a session** on the Work list or on a machine on the
+Machines page, or run `optio local claim <id>` on the machine. Optio opens it as an
+ordinary agent terminal on that machine running `claude --resume <id>` (or
+`codex resume <id>`) in the directory the session ran in; it appears in Work like any
+other session, with its earlier conversation (the daemon streams the transcript from its
+start).
+
+How it works (`POST /api/local/hosts/:id/claim`, `services/local-claim-service.ts`,
+`apps/cli/src/local/session-lookup.ts`):
+
+1. The server parses the key (`parseSessionKey` in `@optio/shared`: exactly one UUID, the
+   agent when the text names it) and asks the machine's daemon (`session-lookup`). Only a
+   daemon whose hello set `claimSessions` is asked (the host's `claimSessions`); an older
+   CLI gets a 409 `unsupported`, an offline machine a 409 `offline`.
+2. The daemon looks, read-only, in the agent CLIs' own files: Claude Code's
+   `<config dir>/projects/<slug of the cwd>/<id>.jsonl` (every project folder, as session
+   ids are unique) and Codex's `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`
+   (Codex thread ids are UUIDv7, so the day folder is tried first). A transcript that is
+   not a plain file owned by the daemon's user (a planted symlink) is ignored; a Codex
+   subagent's thread is refused. The daemon verifies transcript identity and checks
+   every recorded working directory. It uses the latest working directory. The default
+   title comes from the agent and folder, so it contains no prompt text. Optio streams
+   the parent conversation after launch. It omits separate subagent transcripts
+   because those sessions may have worked in other directories.
+3. Each working directory must resolve inside a shared folder. The API checks the
+   launch directory against its own allowlist. A missing directory returns 400
+   `dir_missing`. An unshared one returns 400 `outside_allowlist` with `session.cwd`,
+   so the person can choose to share it before trying again. Missing, malformed or
+   mismatched transcripts return 404 `not_found`.
+4. Close the original session and wait at least a minute after its last write.
+   The daemon checks Claude's process registry, agent command lines, Codex file
+   holders (including the shared app server), and recent transcript writes.
+   A busy session or failed process check returns 409 `session_live`. There is
+   no override. If Codex keeps the rollout open after the client exits, wait
+   for it to release the file. The daemon needs `ps` and, for Codex, `lsof`.
+   It checks again immediately before starting the agent, including after waits
+   for capacity or reconnection. A disconnect cancels a check still in progress.
+   A later refusal appears as a terminal error.
+5. Claim and Resume share a database lock while reserving a session on a machine.
+   A matching open terminal is reused (200). An exited session keeps its place in
+   Work when reclaimed in the same folder. An explicit permission mode wins on a new
+   launch. An incompatible open terminal must be closed first. A new terminal uses
+   `spec.resumeSessionId`, and Optio records `agentSessionId` when the daemon reports
+   success, including when a reconnect confirms the terminal is running. Codex tracking
+   follows the exact validated rollout, even for old threads.
+
+The id reaches the agent CLI only as one shell-quoted argv element (`buildAgentCommand`);
+the API and daemon accept only a UUID. A first claim uses Optio Local's default
+permission mode (checks skipped) unless the caller supplies `permissionMode`.
+A reclaim keeps the latest mode for that agent and session on the machine, even
+after a failed start or a move to another shared directory.
+
+What the CLIs need, as found with Claude Code 2.1.341 and Codex 0.177: both find a session
+by id from any directory and append to the same transcript (no fork). Claude Code works in
+whatever directory it is started in (and records that new `cwd`), so the claim opens it
+where it ran; `codex resume` switches to the session's recorded directory itself. Both
+look only under their own config dir (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`): the daemon reads
+the same ones the agents it spawns will use.
+
+**Not yet: claiming into a pod.** A session on your laptop can't continue in an Optio pod
+today. That would need the transcript uploaded (by the daemon or the CLI), stored, and
+written into the pod's agent home under Claude Code's encoded path for the pod's
+checkout (`/workspace/...`), with the repo at the same branch and commit. Transcripts carry
+whatever the agent read — file contents, command output, pasted secrets — so the upload
+would need a size cap, encryption at rest like secrets, owner-only visibility, and deletion
+when the session is; and Claude Code's transcript lines record absolute paths (`cwd`, tool
+inputs) that would point at the laptop. Local-first covers the common case (the files are
+already where the agent runs); the pod path is a follow-up.
+
 ## Claude token refresh from your machine
 
 The cluster's `CLAUDE_CODE_OAUTH_TOKEN` expires; the old fix was a Keychain one-liner and a
@@ -105,9 +179,11 @@ over (`services/local-auth-refresh-service.ts`, `cli/src/local/claude-credential
   caches, marks the validation cache good, and publishes `auth:status_changed`.
 - Who may: a host owned by a **deployment admin** (the same gate as global secrets), or
   any host in auth-disabled dev.
-- **Explicit**: `POST /api/auth/claude-token/refresh-from-host {hostId}` (deployment admin, own host);
-  the expired-token banner shows a "Refresh from _machine_" button for every online host
-  that can, above the copy/paste steps.
+- **Explicit refresh** on Overview uses `POST /api/auth/claude-token/refresh-from-host {hostId}`.
+  Deployment admins who are also workspace admins can refresh from one of their
+  own capable online machines. Deployment admins with at least member access can
+  paste a replacement instead. Both update the shared deployment credential. The
+  personal paste form updates only your credential.
 - **Automatic**: when the token-validation worker finds the stored token expired it tries
   every capable online host first and only raises the `auth:failed` banner if none worked;
   and a capable daemon that connects while the stored token is known-bad refreshes it on
@@ -121,9 +197,18 @@ over (`services/local-auth-refresh-service.ts`, `cli/src/local/claude-credential
   one short turn on the smallest model, no tools, no session file) so Claude Code refreshes
   the token with its refresh token and writes the new one where `claude login` does, then
   reads again. Concurrent requests share one renewal. Only when that fails does the server
-  say "sign in again on that machine". Codex needs none of this: a pod's Codex signs in with
-  an OpenAI API key or the managed app-server (`CODEX_AUTH_MODE`), never with a copy of a
-  machine's ChatGPT login.
+  say "sign in again on that machine".
+
+## Codex sign-in
+
+For **My machine**, sign in to Codex on the paired machine. Local runs use the
+Codex CLI and its credentials there.
+
+For **Optio pod**, configure credentials separately. Select Codex in **Who**
+and choose **Add credentials** next to **Signed in with**. The dialog accepts
+an OpenAI API key. You can also choose a configured Bedrock provider. Pairing
+a machine does not copy its ChatGPT login into a pod. See [migrating Codex
+sign-in](model-providers.md#migrating-codex-sign-in) for older app-server setups.
 
 ## Local runs: Tasks and Jobs on your machine
 
@@ -328,6 +413,9 @@ Layered, best signal wins per terminal:
 1. **Claude Code hooks** (exact). For `agent: "claude-code"` spawns the daemon injects a
    settings file (`--settings`) whose `Stop` / `Notification` / `UserPromptSubmit` hooks
    POST to the daemon's localhost hook server (`http://127.0.0.1:$OPTIO_LOCAL_DAEMON_PORT/hook/$OPTIO_LOCAL_TERMINAL_ID`).
+   Each spawn gets its own random bearer token in `OPTIO_LOCAL_HOOK_TOKEN`.
+   The hook sends it in an authorization header. The daemon forgets it after
+   the terminal’s final frames. Processes in the terminal can read this token.
    `Stop` → `needs_you` (reason `stop`), `Notification` → `needs_you` (reason
    `notification`), `UserPromptSubmit` → `working`. Once a hook fires, heuristics are
    disabled for that terminal. **Codex** has no hooks Optio can use, but its rollout marks
@@ -429,6 +517,11 @@ Webhook/Schedule/Ticket triggers ───────────┘        /ws
   an exited terminal replays it into the xterm at the recorded grid, so a finished session
   reads the way it ran instead of as a text preview; the preview is the fallback for rows
   recorded before snapshots existed.
+- **Subagents**. In a Claude Code or Codex session, expand **Subagents** under the session in the left rail and select a child. Its transcript opens in a resizable right pane beside the parent. The usage row expands to show model calls, uncached input, output, cache reads and writes, and estimated API cost. Unknown prices appear as unavailable. On iOS, open the session menu and choose **Subagents**. On Android, use **Subagents** in a Local session or under the actions menu in a live pod session. Ended sessions retain access to recorded children. Select a child and expand **Usage details** for its token breakdown and estimated cost.
+  - Claude Code emits a task ID and writes `<session-id>/subagents/agent-<id>.jsonl` beside the root transcript. The companion metadata names the task and links it to its spawning tool call. Each billed assistant response can appear on multiple content blocks.
+  - Codex emits collaboration events with the child thread ID. Its separate rollout names the parent thread. Optio checks that relationship, skips copied fork history, and attributes usage to the child's own responses.
+  - The daemon streams numbered child entries and cumulative usage snapshots. The API stores them under the parent terminal with the same session access checks. A finished session can recover its child history while its paired machine is online and still has the files. The collector uses the transcript size limits below, including a maximum of 20,000 entries per child.
+  - Pod runs using an image with `/opt/optio/subagent-observer.mjs` carry these records in their existing run logs. Pod chat and run log retention applies. Cost is an API-price estimate independent of the parent's usage ledger.
 - **The conversation** (`local_terminal_transcripts`). A screen is not a record of an agent
   session: Claude Code draws a full-screen TUI, so the bytes that survive its exit are one
   redraw of the last screen — the last message, not the exchange. The daemon also distills
@@ -600,6 +693,12 @@ automations, runLocations}}`; 409 while the host is connected
   own session (`agentSessionId`) → 201 `{terminal, reused: false}`, or 200
   `{terminal, reused: true}` with a resume of that session that hasn't ended; 409 when the
   session never reported an id
+- `POST /api/local/hosts/:id/claim` — `{key, agent?, title?, permissionMode?}`:
+  claim a Claude Code or Codex session started outside Optio (see "Claim a session started
+  outside Optio") → 201 `{terminal, reused: false, session}`, 200 `{terminal, reused: true}`
+  when Optio has it open already; errors carry `details` (`invalid_id`, `not_found`,
+  `outside_allowlist`, `dir_missing`, `session_live`, `offline`, `unsupported`) and, when the
+  machine found the session, `session`
 - `POST /api/local/terminals/:id/kill` — `{signal?}` (default SIGTERM); the session
   finishes (see "Kill" under Attention detection)
 - `POST /api/local/terminals/:id/input` — `{data}` (fallback for non-WS input; primary
@@ -698,7 +797,7 @@ name, region, awsProfile?}`; see [model providers](model-providers.md)) runs Cla
 Daemon → server:
 
 - `{type:"hello", hostId, daemonVersion, dirs, terminals:[{terminalId, running}],
-claudeCredentials?, transcriptBackfill?, manageDirs?}` — first frame; server reconciles DB rows against `terminals` (rows believed running that
+claudeCredentials?, transcriptBackfill?, manageDirs?, claimSessions?}` — first frame; server reconciles DB rows against `terminals` (rows believed running that
   the daemon doesn't have → `exited`, reason `daemon_restart`) and flushes
   `pending/host_offline` spawns.
 - `{type:"started", terminalId}` / `{type:"spawn-error", terminalId, message}`
@@ -738,6 +837,10 @@ toolUseId, isError, at}]}` — new conversation entries distilled from the agent
   session runs, and flushed once more just before `exit`. Accepted only from the owning host
   while the row is live; the server bounds text (16 KB) / detail (8 KB) and caps a terminal
   at 20 000 entries
+- `{type:"session-lookup-result", requestId, session?, error?, code?}` — answer to
+  `session-lookup`: `session` is `{agent, sessionId, cwd, dir?, lastActivityAt?,
+live?}`; `code` (`not_found`, `outside_allowlist`, `dir_missing`) says why it can't be
+  claimed. Delivered only to the request in flight, from the host it was sent to
 - `{type:"dirs-result", requestId, dirs?, path?, error?}` — answer to `dirs`: the whole
   allowlist after the change (stored as the host's `dirs`) and the directory as resolved, or
   why the daemon refused
@@ -778,6 +881,9 @@ Server → daemon:
 - `{type:"dirs", requestId, op:"add"|"remove", path}` — change the allowlist, as
   `optio local add|remove` would on the machine; only sent to daemons whose hello set
   `manageDirs` (`services/local-dirs-service.ts`, `cli/src/local/dir-allowlist.ts`)
+- `{type:"session-lookup", requestId, sessionId, agent?}` — find a session started outside
+  Optio to claim it (read-only); only sent to daemons whose hello set `claimSessions`
+  (`services/local-claim-service.ts`, `cli/src/local/session-lookup.ts`)
 - `{type:"pong"}`
 
 Host liveness: sweeper marks hosts offline after 90 s without a ping and fails
@@ -1000,6 +1106,8 @@ before.
   `--no-remote-dirs`: Optio can't add or remove this machine's directories.
 - `optio local add <dir>` / `optio local remove <dir>` / `optio local dirs`
 - `optio local status` — host + terminal summary.
+- `optio local claim <id>` — claim a Claude Code or Codex session started outside Optio on
+  this machine (`--host`, `--agent`, `--title`); prints the session's URL.
 - Dir list and the host id each server gave this machine persist in
   `~/.config/optio/local.json` (`$XDG_CONFIG_HOME/optio/local.json`); git remote
   auto-detected per dir. The host id is the machine's identity: don't copy this file to
@@ -1015,48 +1123,7 @@ before.
 - Terminal survival across daemon restarts (PTYs are daemon children; `claude --continue`
   in the same dir is the recovery path).
 
-## Codex ChatGPT login from your machine
-
-Codex pod work can use your machine's ChatGPT login as well as an OpenAI API key.
-In **Who → Signed in with → Add credentials → ChatGPT login**, choose **Use login
-from _machine_**, or export a short-lived token on macOS and paste it in the same
-form:
-
-```sh
-optio local codex-token | pbcopy
-```
-
-On Linux use `wl-copy` instead of `pbcopy`; on Windows use `clip`. The command
-requires an updated Optio CLI and a Codex CLI signed in with `codex login`. It asks
-Codex's stdio app server for `getAuthStatus` with `includeToken` and `refreshToken`,
-so both file and OS keyring logins work. It emits only the access token. Never
-paste it into chat, logs, or an issue. The setup wizard offers the same controls.
-
-An updated Local daemon advertises `codexCredentials` and answers a provider-tagged
-`credentials` request. Older daemons continue to support Claude only. Importing
-selects personal or organization ownership; members can import their own login,
-and only deployment admins can share a login across the deployment. Tokens are stored encrypted as
-`CODEX_AUTH_TOKEN`, with `CODEX_AUTH_MODE=chatgpt`. No refresh token leaves the
-machine. Credentials do not cross Redis: the API instance connected to that daemon
-performs the import and returns only the outcome.
-
-A daemon import remembers its source machine. The token-validation worker refreshes
-that source when the token has less than ten minutes left, and reconnecting the
-source checks again. Automatic refresh does not switch ChatGPT accounts. Manual
-pastes disconnect the source; pasted tokens must be replaced when they expire.
-Removing a credential or switching sign-in methods stops automatic renewal.
-
-Every Codex run writes an access-only `auth.json` with mode 600 inside its private
-`CODEX_HOME`, which is removed with the run home. Concurrent pods never receive the
-machine's rotating refresh token. The integration was checked with Codex CLI
-0.164.0, including a real access-only inference turn. Background refresh requires
-the source machine and its updated daemon to be online.
-
-OpenAI documents local login storage and copying a login cache to headless hosts
-in [Codex authentication](https://learn.chatgpt.com/docs/auth). Optio shares only
-the short-lived access credential and leaves renewal on the source machine.
-
-### One session workspace for local and pod work
+## One session workspace for local and pod work
 
 The `/work/:id` sidebar uses the Local session rail for both locations. Local
 terminals and pod sessions share search (including agent and location), stable

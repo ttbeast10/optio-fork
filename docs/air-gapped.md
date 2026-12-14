@@ -22,9 +22,11 @@ agent:
     tag: "1.0.0"
   imagePullPolicy: IfNotPresent
 postgresql:
+  image18: { repository: registry.example.com/base/postgres, tag: "18.7" }
+  # 16: the upgrade of a 16 database to 18 (docs/postgres-18.md)
   image: { repository: registry.example.com/base/postgres, tag: "16.15" }
 redis:
-  image: { repository: registry.example.com/base/redis, tag: "7.4.11-alpine" }
+  image: { repository: registry.example.com/base/redis, tag: "7.4.12-alpine3.22" }
 ```
 
 Also mirror `agent.envoyProxy.image` when using the secret proxy and
@@ -37,18 +39,19 @@ reachable services or mirrored dependencies.
 
 ## Update check
 
-By default the API asks `ghcr.io` for newer Optio releases, the Overview shows
-an update banner, and a deployment admin can roll the API to the new tag from
-it. That update pulls `ghcr.io` images and patches the Deployment directly,
-outside Helm or Zarf. Turn all of it off with:
+With release checks enabled, the API asks `api.github.com` for the latest
+published Optio release. The Overview and Optio Agent can show a read-only
+[update preview](optio-assistant.md#preview-an-optio-update). To disable
+release checks, set the following chart value.
 
 ```yaml
 updates:
   check: false # OPTIO_UPDATE_CHECK=false
 ```
 
-The API then makes no registry request, the banner is hidden for everyone and
-`POST /api/cluster/update` answers 409. Upgrade by installing the new chart or
+The API then makes no release request. The banner is hidden, and the preview
+reports that checks are disabled. The legacy `POST /api/cluster/update`
+refuses direct image updates in every deployment. Upgrade by installing the new chart or
 package. The Zarf package and the Rancher form set it off.
 
 ## Agent CLI traffic

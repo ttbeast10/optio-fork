@@ -27,6 +27,7 @@ export interface CurrentUser {
   workspaceId: string | null;
   workspaceRole: string | null;
   deploymentAdmin?: boolean;
+  canManageDeploymentSecrets?: boolean;
 }
 
 interface CurrentUserState {
@@ -34,6 +35,7 @@ interface CurrentUserState {
   authDisabled: boolean;
   /** The first fetch has settled (successfully or not). */
   loaded: boolean;
+  signedOut: boolean;
   load: () => Promise<void>;
   /** Forget the cached answer (after sign-out or a workspace switch). */
   reset: () => void;
@@ -45,12 +47,13 @@ export const useCurrentUserStore = create<CurrentUserState>((set) => ({
   user: null,
   authDisabled: false,
   loaded: false,
+  signedOut: false,
   load: () => {
     if (inflight) return inflight;
     inflight = api
       .getCurrentUser()
       .then((res) => set({ user: res.user, authDisabled: res.authDisabled, loaded: true }))
-      .catch(() => set({ loaded: true }))
+      .catch((err) => set({ loaded: true, signedOut: err?.status === 401 }))
       .finally(() => {
         inflight = null;
       });
@@ -58,7 +61,7 @@ export const useCurrentUserStore = create<CurrentUserState>((set) => ({
   },
   reset: () => {
     inflight = null;
-    set({ user: null, authDisabled: false, loaded: false });
+    set({ user: null, authDisabled: false, loaded: false, signedOut: false });
   },
 }));
 
@@ -72,6 +75,8 @@ export interface CurrentUserView {
   isAdmin: boolean;
   /** May change how everyone signs in (Settings → Sign-in). */
   isDeploymentAdmin: boolean;
+  /** May store a global secret, including the server's founding admin fallback. */
+  canManageDeploymentSecrets: boolean;
   /** A workspace viewer: read-only on every mutating route. */
   isViewer: boolean;
   /**
@@ -106,6 +111,11 @@ export function viewOf(state: {
     userId: authDisabled ? null : (user?.id ?? null),
     isAdmin: authDisabled || user?.workspaceRole === "admin",
     isDeploymentAdmin: authDisabled || !!user?.deploymentAdmin,
+    canManageDeploymentSecrets:
+      authDisabled ||
+      (user?.canManageDeploymentSecrets ??
+        (!!user?.deploymentAdmin &&
+          (user.workspaceRole === "member" || user.workspaceRole === "admin"))),
     isViewer,
     canMutate: !isViewer,
   };
