@@ -9,6 +9,5 @@
 # fork/overlay (deploy/airgap/ and fork/) is always merged last and is not listed.
 
 feat/jenkins-ci
-feat/pod-per-run
 feat/workspace-scoped-config
 fix/stale-session-cookie

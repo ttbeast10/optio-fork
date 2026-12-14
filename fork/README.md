@@ -201,19 +201,19 @@ request), `STATE` (`N ahead`, or `merged upstream` = drop it from the list).
 
 ## Open upstream pull requests
 
-As of 2026-12-12. `fork/status.sh` and the daily scheduled check (which runs
+As of 2026-12-14. `fork/status.sh` and the daily scheduled check (which runs
 `fork/sync.sh` + `fork/rebase.sh`) are the truth.
 
-| Branch                                  | Upstream     | Note                                                                                                                                           |
-| --------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fix/workspace-creation-race`           | #801, merged | In `main` (2026-11-18). #766 now carries the fixup it needed.                                                                                  |
-| `feat/gitlab-host-picker`               | #802, merged |                                                                                                                                                |
-| `feat/pod-per-run`                      | #803         | CodeQL alert fixed (2026-11-14). Depends on upstream issue #811 (fresh-clone credential helper) and is affected by #808 (preserved worktrees). |
-| `feat/deployment-admins-all-workspaces` | #766, merged | In `main` (2026-12-12); the maintainer extended it before merging.                                                                             |
-| `feat/workspace-scoped-config`          | #768         | Adds two migrations. Also carries per-workspace GitLab (was fork PRs #5 / #6), events per workspace, and the share tag.                        |
-| `feat/jenkins-trigger`                  | #821, merged | In `main` (2026-11-18). Five non-blocking follow-ups in the review.                                                                            |
-| `feat/jenkins-ci`                       | to open      | Based on `main` now that #821 is merged. Description in `fork/pr/feat-jenkins-ci.md`. Adds a migration.                                        |
-| `fix/stale-session-cookie`              | to open      | A dead session cookie no longer leaves people signed out until they clear browser data. Open with `fork/pr.sh fix/stale-session-cookie`.       |
-| Jira Data Center                        | #767, merged | In `main`; nothing left to do.                                                                                                                 |
+| Branch                                  | Upstream     | Note                                                                                                                                     |
+| --------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `fix/workspace-creation-race`           | #801, merged | In `main` (2026-11-18). #766 now carries the fixup it needed.                                                                            |
+| `feat/gitlab-host-picker`               | #802, merged |                                                                                                                                          |
+| `feat/pod-per-run`                      | #803, merged | In `main` (2026-12-14) as "allow dedicated pods for repository tasks and PR reviews"; migration renamed `1797219217_repo_pod_scope`.     |
+| `feat/deployment-admins-all-workspaces` | #766, merged | In `main` (2026-12-12); the maintainer extended it before merging.                                                                       |
+| `feat/workspace-scoped-config`          | #768         | Adds two migrations. Also carries per-workspace GitLab (was fork PRs #5 / #6), events per workspace, and the share tag.                  |
+| `feat/jenkins-trigger`                  | #821, merged | In `main` (2026-11-18). Five non-blocking follow-ups in the review.                                                                      |
+| `feat/jenkins-ci`                       | to open      | Based on `main` now that #821 is merged. Description in `fork/pr/feat-jenkins-ci.md`. Adds a migration.                                  |
+| `fix/stale-session-cookie`              | to open      | A dead session cookie no longer leaves people signed out until they clear browser data. Open with `fork/pr.sh fix/stale-session-cookie`. |
+| Jira Data Center                        | #767, merged | In `main`; nothing left to do.                                                                                                           |
 
 Migrations: #803, #768 and `feat/jenkins-ci` each add one; whichever lands later renumbers its journal entry on rebase.
