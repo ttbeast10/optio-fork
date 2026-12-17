@@ -1,4 +1,4 @@
-From 6e017e5023b3feb353231a6aa5a8592db60a65a0 Mon Sep 17 00:00:00 2001
+From 94e5e50acc25c15f935ea764860017fabc2378fe Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 05:59:27 +0000
 Subject: [PATCH] feat(scope): resolve configuration inside the workspace first
@@ -40,7 +40,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018eB9e9aotys6ZPXY12gfhJ
 ---
  AGENTS.md                                     |   4 +-
- CHANGELOG.md                                  |   9 +
+ CHANGELOG.md                                  |  12 +
  .../dev/optio/core/model/SharedTypes.kt       |  27 ++
  apps/api/e2e/android-push.e2e.test.ts         |   4 +-
  .../1797227574_workspace_scoped_config.sql    |  73 ++++
@@ -140,7 +140,7 @@ Claude-Session: https://claude.ai/code/session_018eB9e9aotys6ZPXY12gfhJ
  packages/shared/src/types/connection.ts       |   7 +
  packages/shared/src/types/mcp.ts              |  15 +
  packages/shared/src/work/settings.ts          |   7 +
- 101 files changed, 4411 insertions(+), 444 deletions(-)
+ 101 files changed, 4414 insertions(+), 444 deletions(-)
  create mode 100644 apps/api/src/db/migrations/1797227574_workspace_scoped_config.sql
  create mode 100644 apps/api/src/db/migrations/1797227674_workspace_gitlab_servers.sql
  create mode 100644 apps/api/src/db/workspace-scoped-config-migration.int.test.ts
@@ -184,13 +184,15 @@ index a7d7542f..103d48e7 100644
  - **Repo Task Configs** (`task-config-service.ts`, routes in `task-configs.ts`): reusable Repo Task blueprints that spawn tasks when triggers fire. `instantiateTask(configId, { triggerId, params })` creates a task with rendered prompt + title, transitions it to QUEUED, and enqueues the BullMQ job. UI at `/work?view=recurring` + `/tasks/scheduled/:id`. Schema: `work_definitions` (`kind = 'repo-blueprint'`); a spawned task points back with `tasks.work_id`
  - **Triggers** (`trigger-service.ts`, `trigger-dispatch.ts`, `event-trigger-service.ts`, `workflow-trigger-worker.ts`, shared bodies in `schemas/trigger.ts`): polymorphic trigger table (`workflow_triggers`) keyed by `(target_type, target_id)`. `trigger-service` is the one CRUD every route uses (`listTriggers` / `createTrigger` / `updateTrigger` / `deleteTrigger`, `validateTriggerConfig`, webhook-path uniqueness, schedule `next_fire_at`); `TRIGGER_TYPES_FOR_TARGET` in `@optio/shared` says which types a target takes (all fifteen for `job` / `task_config` / `local_blueprint` / `persistent_agent`, `schedule` only for `pr_review`). `trigger-dispatch.fireTrigger(trigger, firing)` starts what the target starts (`createWorkflowRun` / `instantiateTask` / `spawnFromBlueprint` / `wakeAgent` / `reReview`) and stamps `last_fired_at`; the schedule worker (polls every 60s, `OPTIO_WORKFLOW_TRIGGER_INTERVAL`), the webhook ingress, `fireTicketTriggers` (ticket sweep), and `fireEventTriggers` (the GitHub / GitLab / Slack / Linear / Jira / PagerDuty / Sentry ingress, and the per-trigger Pylon / Alertmanager / Datadog / Jenkins receivers through `firingFor`; matching in `event-trigger-service.ts`) all go through it. A scheduled Task with a `github` trigger and no `repos` filter (or a `gitlab` trigger and no `projects` filter) listens to its own repo; a task started by a PR / issue event is not ticket-linked (that would auto-close the issue).
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 1b954c04..e6c0c622 100644
+index 1efa80b8..8f7492f3 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
- ### Added
+@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  
- - Switch between Chat and the live Codex or Claude Code terminal during interactive repository pod turns. Deployments can enable this with `OPTIO_AGENT_TERMINAL=true`. Chat flags native input requests and stalled turns.
+ ## [Unreleased]
+ 
++### Added
++
 +- **Workspace-scoped configuration.** A workspace now resolves its configuration inside itself first. Its own organization secrets (scope `workspace`, a workspace admin's — an agent key, a `GITLAB_TOKEN_<HOST>`) come before the deployment's; organization agent credentials added from the Who section are stored there. A deployment row (no workspace: a `global` secret, a legacy connection, MCP server, skill or installed skill, the agent-settings row) is read by the founding workspace, and by any other only once a deployment admin shares it as a **deployment default** (`deploymentDefault` on the PATCH, `PUT /api/secrets/:name/deployment-default`). See `docs/scope.md`.
 +- **GitLab per workspace.** Workspace Settings → GitLab: a workspace admin adds the workspace's GitLab servers and tokens (checked against the server, host limited to `gitlab.com` / `GITLAB_HOSTS`); they serve that workspace alone and come before the deployment's. Server-side GitLab and GitHub calls (PR watcher, reconciler, reviews, PR and repo detection, issue closing) now resolve credentials in the workspace they act for. The deployment's `GITLAB_TOKEN` / `GITLAB_HOST` follow the deployment-default rule; environment-only tokens serve the founding workspace. See `docs/workspace-gitlab.md`.
 +- **Events stay in their workspace.** Notification webhooks get only their own workspace's events (the deployment's webhooks: the founding workspace's), and the organization Slack webhook resolves per workspace.
@@ -200,9 +202,10 @@ index 1b954c04..e6c0c622 100644
 +
 +- Upgrading changes nothing anyone sees or runs with: the migration shares every deployment row that exists. Deployment rows saved afterwards start unshared, so a workspace someone creates no longer silently uses the deployment's agent keys, git tokens, connections or skills.
 +- Only a deployment admin changes or deletes a deployment row (a workspace admin gets a 403), and a connection is assigned only to its own workspace's repos.
++
+ ## [0.29.1] - 2026-12-16
  
- ## [0.29.0] - 2026-12-14
- 
+ ### Added
 diff --git a/apps/android/core/model/src/main/kotlin/dev/optio/core/model/SharedTypes.kt b/apps/android/core/model/src/main/kotlin/dev/optio/core/model/SharedTypes.kt
 index b7b01184..c580e9eb 100644
 --- a/apps/android/core/model/src/main/kotlin/dev/optio/core/model/SharedTypes.kt
